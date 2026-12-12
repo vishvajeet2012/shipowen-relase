@@ -71,6 +71,11 @@ jobs:
           npm run parity
           npm test
 
+      - name: Install NASM (for aws-lc-sys)
+        run: |
+          choco install nasm -y --no-progress
+          echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
+
       - name: Build Tauri NSIS installer
         run: npx tauri build --bundles nsis
 
