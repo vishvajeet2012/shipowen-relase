@@ -1,24 +1,9 @@
-# Builds the Shipown macOS installer on GitHub's Mac runners.
-#
-# This repository holds no source code. The workflow reads it from the private
-# repository vishvajeet2012/ops, at the commit you choose, through a read-only
-# deploy key (the OPS_DEPLOY_KEY secret), and builds exactly what
-# ops/.github/workflows/macos-installer.yml builds: one universal DMG, Intel and
-# Apple Silicon, macOS 11 Big Sur and later, checked on both kinds of Mac.
-#
-# It builds and checks, keeps the DMG as a workflow artifact for 7 days, and
-# then deletes the macOS artifacts of earlier runs, so only the newest build is
-# here. It has no key to the download server and publishes nothing: in
-# ops/push-ops, scripts/publish-from-actions.cjs downloads the artifact and
-# publishes it after checking its SHA-512. Then publish the release from the
-# admin panel.
+# Builds the Shipown macOS universal DMG (Tauri 2, Apple Silicon + Intel)
+# from vishvajeet2012/ops (shipown-rust) at the chosen commit.
 
 name: macOS installer
 
 on:
-  # By hand (or from All installers) only. electron-builder skips code signing
-  # in pull-request builds, and an app without a signature does not open on
-  # Apple Silicon.
   workflow_dispatch:
     inputs:
       ref:
@@ -45,7 +30,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        working-directory: push-ops
+        working-directory: shipown-rust
     outputs:
       version: ${{ steps.version.outputs.version }}
       commit: ${{ steps.version.outputs.commit }}
@@ -56,85 +41,93 @@ jobs:
           ref: ${{ inputs.ref }}
           ssh-key: ${{ secrets.OPS_DEPLOY_KEY }}
           persist-credentials: false
-          sparse-checkout: push-ops
+          sparse-checkout: |
+            shipown-rust
+            push-ops
 
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: push-ops/package-lock.json
 
-      - name: Read the version and the commit
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shipown-rust/src-tauri
+
+      - name: Read version and commit
         id: version
         run: |
-          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "Building ops@$(git rev-parse --short HEAD), Shipown $(node -p "require('./package.json').version")"
+          echo "Building ops@$(git rev-parse --short HEAD), Shipown $v (Tauri)"
 
-      # Install scripts only compile native modules for this Node, which the
-      # Electron app cannot load; electron-builder downloads its own Electron.
       - name: Install dependencies
-        run: npm ci --ignore-scripts
+        run: npm install --no-audit --no-fund
 
-      - name: Add the Intel and Apple Silicon builds of native packages
-        run: node scripts/mac-universal-deps.cjs
+      - name: Build UI, check parity and tests
+        run: |
+          npm run ui
+          npm run parity
+          npm test
 
-      - name: Compile
-        run: npm run build:ts
+      - name: Build Tauri universal DMG
+        run: npx tauri build --target universal-apple-darwin --bundles dmg
 
-      - name: Build the universal DMG
-        run: npx electron-builder --mac --universal --publish never --config electron-builder.yml
-
-      - name: Check latest-mac.yml names the DMG with its real SHA-512
-        run: node scripts/publish-installer.cjs --skip-build --dry-run
-
-      - name: Check the app and the DMG, and start them on Apple Silicon
+      - name: Prepare dist and latest-mac.yml
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          bash scripts/verify-mac-build.sh build/mac-universal/Shipown.app
-          bash scripts/verify-mac-build.sh "build/Shipown-$VERSION.dmg"
+          mkdir -p dist
+          dmg=$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -1)
+          [ -n "$dmg" ] || { echo "No DMG found"; exit 1; }
+          cp "$dmg" "dist/Shipown-$VERSION.dmg"
+          node scripts/release-manifest.cjs "dist/Shipown-$VERSION.dmg" "dist/latest-mac.yml" "$VERSION"
+          node ../push-ops/scripts/publish-installer.cjs --platform mac --from dist --dry-run
+
+      - name: Check universal bundle and Electron rc.13 -> Tauri swap on Apple Silicon
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: sh scripts/ci/migrate-macos.sh "dist/Shipown-$VERSION.dmg" "0.1.0-rc.13"
 
       - uses: actions/upload-artifact@v6
         with:
           name: shipown-macos-${{ steps.version.outputs.version }}
           path: |
-            push-ops/build/Shipown-${{ steps.version.outputs.version }}.dmg
-            push-ops/build/Shipown-${{ steps.version.outputs.version }}.dmg.blockmap
-            push-ops/build/latest-mac.yml
+            shipown-rust/dist/Shipown-${{ steps.version.outputs.version }}.dmg
+            shipown-rust/dist/latest-mac.yml
           if-no-files-found: error
           retention-days: 7
 
   intel:
     name: Start it on an Intel Mac
     needs: build
-    # Real x86_64 hardware, as in the 2017-2020 Macs. GitHub retires its Intel
-    # runners in fall 2027; drop this job when the label goes.
     runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
-      # The same commit the build job built, not whatever the branch says now.
       - uses: actions/checkout@v6
         with:
           repository: vishvajeet2012/ops
           ref: ${{ needs.build.outputs.commit }}
           ssh-key: ${{ secrets.OPS_DEPLOY_KEY }}
           persist-credentials: false
-          sparse-checkout: push-ops/scripts
+          sparse-checkout: shipown-rust/scripts
 
       - uses: actions/download-artifact@v7
         with:
           name: shipown-macos-${{ needs.build.outputs.version }}
           path: artifact
 
-      - name: Check the DMG and start the app on Intel
+      - name: Check DMG and start app on Intel
         env:
           VERSION: ${{ needs.build.outputs.version }}
-        run: bash push-ops/scripts/verify-mac-build.sh "artifact/Shipown-$VERSION.dmg"
+        run: sh shipown-rust/scripts/ci/migrate-macos.sh "artifact/Shipown-$VERSION.dmg" -
 
   prune:
     name: Delete older macOS builds
-    # Only once this build has passed on both kinds of Mac.
     needs: [build, intel]
     runs-on: ubuntu-latest
     permissions:
