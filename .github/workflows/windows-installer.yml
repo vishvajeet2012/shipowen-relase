@@ -43,7 +43,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             shipown-rust
-            push-ops
 
       - uses: actions/setup-node@v6
         with:
@@ -88,7 +87,7 @@ jobs:
           [ -n "$setup" ] || { echo "No NSIS setup exe found"; exit 1; }
           cp "$setup" "dist/Shipown-Setup-$VERSION.exe"
           node scripts/release-manifest.cjs "dist/Shipown-Setup-$VERSION.exe" "dist/latest.yml" "$VERSION"
-          node ../push-ops/scripts/publish-installer.cjs --platform win --from dist --dry-run
+          node scripts/publish-installer.cjs --platform win --from dist --dry-run
 
       - name: Check Electron rc.13 -> Tauri upgrade
         shell: pwsh
