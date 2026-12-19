@@ -42,7 +42,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             shipown-rust
-            push-ops
 
       - uses: actions/setup-node@v6
         with:
@@ -87,7 +86,7 @@ jobs:
           [ -n "$deb" ] || { echo "No .deb found"; exit 1; }
           cp "$deb" "dist/shipown-$VERSION-amd64.deb"
           node scripts/release-manifest.cjs "dist/shipown-$VERSION-amd64.deb" "dist/latest-linux.yml" "$VERSION"
-          node ../push-ops/scripts/publish-installer.cjs --platform linux --from dist --dry-run
+          node scripts/publish-installer.cjs --platform linux --from dist --dry-run
 
       - name: Check Electron rc.13 -> Tauri upgrade
         env:
