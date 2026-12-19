@@ -43,7 +43,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             shipown-rust
-            push-ops
 
       - uses: actions/setup-node@v6
         with:
@@ -86,7 +85,7 @@ jobs:
           [ -n "$dmg" ] || { echo "No DMG found"; exit 1; }
           cp "$dmg" "dist/Shipown-$VERSION.dmg"
           node scripts/release-manifest.cjs "dist/Shipown-$VERSION.dmg" "dist/latest-mac.yml" "$VERSION"
-          node ../push-ops/scripts/publish-installer.cjs --platform mac --from dist --dry-run
+          node scripts/publish-installer.cjs --platform mac --from dist --dry-run
 
       - name: Check universal bundle and Electron rc.13 -> Tauri swap on Apple Silicon
         env:
