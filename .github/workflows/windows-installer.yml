@@ -89,12 +89,12 @@ jobs:
           node scripts/release-manifest.cjs "dist/Shipown-Setup-$VERSION.exe" "dist/latest.yml" "$VERSION"
           node scripts/publish-installer.cjs --platform win --from dist --dry-run
 
-      - name: Check Electron rc.13 -> Tauri upgrade
+      - name: Check fresh install of Tauri upgrade
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          pwsh scripts/ci/migrate-windows.ps1 "dist/Shipown-Setup-$env:VERSION.exe" "0.1.0-rc.13"
+          pwsh scripts/ci/migrate-windows.ps1 "dist/Shipown-Setup-$env:VERSION.exe" -
 
       - uses: actions/upload-artifact@v6
         with:
