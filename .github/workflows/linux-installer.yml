@@ -1,5 +1,5 @@
 # Builds the Shipown Linux Debian package (Tauri 2, shipown-<version>-amd64.deb)
-# from vishvajeet2012/ops (shipown-rust) at the chosen commit.
+# and the Snap Store snap from it, from vishvajeet2012/ops (shipown-rust).
 
 name: Linux installer
 
@@ -33,6 +33,7 @@ jobs:
         working-directory: shipown-rust
     outputs:
       version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.version.outputs.commit }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -58,6 +59,7 @@ jobs:
         run: |
           v=$(node -p "require('./package.json').version")
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "Building ops@$(git rev-parse --short HEAD), Shipown $v (Tauri)"
 
       - name: Install Tauri system dependencies
@@ -102,9 +104,88 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  snap:
+    name: Snap, from the checked package
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: vishvajeet2012/ops
+          ref: ${{ needs.build.outputs.commit }}
+          ssh-key: ${{ secrets.OPS_DEPLOY_KEY }}
+          persist-credentials: false
+          sparse-checkout: |
+            shipown-rust/packaging/snap
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: shipown-linux-${{ needs.build.outputs.version }}
+          path: deb
+
+      - name: Install snapcraft
+        run: sudo snap install snapcraft --classic
+
+      - name: Build the snap
+        working-directory: shipown-rust/packaging/snap
+        run: |
+          cp "$GITHUB_WORKSPACE/deb/shipown-$VERSION-amd64.deb" shipown.deb
+          sed -i "s/^version: .*/version: '$VERSION'/" snapcraft.yaml
+          sudo snapcraft pack --destructive-mode
+          ls -l shipown_*.snap
+          if unsquashfs -lls shipown_*.snap | grep -E '^-..s'; then echo "A setuid file is in the snap; the store refuses it"; exit 1; fi
+          unsquashfs -lls shipown_*.snap | grep -E 'usr/bin/shipown|Shipown\.desktop|512x512/apps/shipown\.png'
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: shipown-snap-${{ needs.build.outputs.version }}
+          path: shipown-rust/packaging/snap/shipown_*.snap
+          if-no-files-found: error
+          retention-days: 7
+
+  snap-check:
+    name: Snap installs and starts on ${{ matrix.os }}
+    needs: [build, snap]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: shipown-snap-${{ needs.build.outputs.version }}
+          path: snap
+
+      - name: Install runtime libraries and snap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libayatana-appindicator3-1 libwebkit2gtk-4.1-0 libgtk-3-0 xvfb >/dev/null
+          sudo snap install --dangerous --classic snap/shipown_*.snap
+          snap list shipown
+          [ -x /snap/shipown/current/usr/bin/shipown ] || { echo "missing usr/bin/shipown"; exit 1; }
+          [ -f /snap/shipown/current/usr/share/applications/Shipown.desktop ] || { echo "missing Shipown.desktop"; exit 1; }
+          grep -q '^Exec=shipown %U$' /snap/shipown/current/usr/share/applications/Shipown.desktop
+          [ -f /snap/shipown/current/usr/share/icons/hicolor/512x512/apps/shipown.png ] || { echo "missing icon"; exit 1; }
+
+      - name: Open its window
+        run: |
+          set +e
+          xvfb-run -a timeout 20 /snap/bin/shipown > run.log 2>&1
+          code=$?
+          set -e
+          tail -20 run.log
+          [ "$code" = 124 ] || { echo "Shipown exited ($code) before 20s"; exit 1; }
+
   prune:
     name: Delete older Linux builds
-    needs: build
+    needs: [build, snap, snap-check]
     runs-on: ubuntu-latest
     permissions:
       actions: write
