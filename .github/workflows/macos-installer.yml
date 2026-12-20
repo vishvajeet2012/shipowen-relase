@@ -87,10 +87,10 @@ jobs:
           node scripts/release-manifest.cjs "dist/Shipown-$VERSION.dmg" "dist/latest-mac.yml" "$VERSION"
           node scripts/publish-installer.cjs --platform mac --from dist --dry-run
 
-      - name: Check universal bundle and Electron rc.13 -> Tauri swap on Apple Silicon
+      - name: Check universal bundle and fresh install of Tauri swap on Apple Silicon
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: sh scripts/ci/migrate-macos.sh "dist/Shipown-$VERSION.dmg" "0.1.0-rc.13"
+        run: sh scripts/ci/migrate-macos.sh "dist/Shipown-$VERSION.dmg" -
 
       - uses: actions/upload-artifact@v6
         with:
