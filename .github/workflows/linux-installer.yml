@@ -90,10 +90,10 @@ jobs:
           node scripts/release-manifest.cjs "dist/shipown-$VERSION-amd64.deb" "dist/latest-linux.yml" "$VERSION"
           node scripts/publish-installer.cjs --platform linux --from dist --dry-run
 
-      - name: Check Electron rc.13 -> Tauri upgrade
+      - name: Check Electron rc.12.7 -> Tauri upgrade
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: sh scripts/ci/migrate-linux.sh "dist/shipown-$VERSION-amd64.deb" "0.1.0-rc.13"
+        run: sh scripts/ci/migrate-linux.sh "dist/shipown-$VERSION-amd64.deb" "0.1.0-rc.12.7"
 
       - uses: actions/upload-artifact@v6
         with:
